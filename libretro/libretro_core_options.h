@@ -43,6 +43,55 @@ struct retro_core_option_v2_category option_cats_us[] = {
 
 struct retro_core_option_v2_definition option_defs_us[] = {
    {
+      "seedlessds_screen_layout", "Screen Layout", NULL,
+      "How the two DS screens are arranged.",
+      NULL, "video",
+      { { "top_bottom", "Top / Bottom" }, { "left_right", "Side by side" }, { "single", "Single screen" }, { "hybrid", "Hybrid (one large, two small)" }, { NULL, NULL } },
+      "top_bottom"
+   },
+   {
+      "seedlessds_screen_order", "Screen Order", NULL,
+      "Swapped puts the touchscreen first (or large, or alone).",
+      NULL, "video",
+      { { "normal", "Normal" }, { "swapped", "Swapped" }, { NULL, NULL } },
+      "normal"
+   },
+   {
+      "seedlessds_swap_button", "Swap Screens Button", NULL,
+      "Button that swaps the screens during play.",
+      NULL, "video",
+      { { "l3", "L3" }, { "disabled", "Disabled" }, { NULL, NULL } },
+      "l3"
+   },
+   {
+      "seedlessds_screen_gap", "Screen Gap", NULL,
+      "Space between screens, in DS pixels.",
+      NULL, "video",
+      { { "0", "0" }, { "8", "8" }, { "16", "16" }, { "32", "32" }, { "64", "64" }, { "90", "90" }, { NULL, NULL } },
+      "0"
+   },
+   {
+      "seedlessds_screen_rotation", "Screen Rotation", NULL,
+      "Clockwise rotation, for games held like a book.",
+      NULL, "video",
+      { { "0", "Off" }, { "90", "90" }, { "180", "180" }, { "270", "270" }, { NULL, NULL } },
+      "0"
+   },
+   {
+      "seedlessds_stylus_speed", "Stylus Speed (%)", NULL,
+      "Speed of the right-stick stylus.",
+      NULL, "video",
+      { { "50", "50" }, { "75", "75" }, { "100", "100" }, { "150", "150" }, { "200", "200" }, { NULL, NULL } },
+      "100"
+   },
+   {
+      "seedlessds_stylus_cursor", "Stylus Cursor", NULL,
+      "Show the crosshair for the right-stick stylus.",
+      NULL, "video",
+      { { "enabled", "Enabled" }, { "disabled", "Disabled" }, { NULL, NULL } },
+      "enabled"
+   },
+   {
       "seedlessds_local_wireless",
       "Local Wireless Multiplayer",
       NULL,

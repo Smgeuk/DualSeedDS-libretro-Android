@@ -17,6 +17,7 @@
 #include "libretro_internal.h"
 #include "libretro_core_options.h"
 #include "dlp_ui.h"
+#include "screen_layout.h"
 #include "memory/dlp_client.h"
 #include "network.h"
 #ifdef SEEDLESS_GLES_COMPUTE
@@ -665,8 +666,73 @@ static uint64_t build_config_bits(void)
     return bits;
 }
 
+static sl_layout_t g_layout;
+static int g_swap_pressed;       /* toggled by the swap button */
+static int g_swap_button_down;
+static float g_stylus_speed = 1.0f;
+static int g_show_cursor = 1;
+static uint32_t *g_out;
+static size_t g_out_pixels;
+static int g_geom_w, g_geom_h;
+
+static void apply_layout_options(void)
+{
+    int swap = !strcmp(opt_value("seedlessds_screen_order", "normal"), "swapped");
+
+    sl_build(&g_layout, opt_value("seedlessds_screen_layout", "top_bottom"),
+             atoi(opt_value("seedlessds_screen_gap", "0")),
+             swap ^ g_swap_pressed,
+             atoi(opt_value("seedlessds_screen_rotation", "0")));
+    g_stylus_speed = atoi(opt_value("seedlessds_stylus_speed", "100")) / 100.0f;
+    g_show_cursor = strcmp(opt_value("seedlessds_stylus_cursor", "enabled"), "disabled") != 0;
+}
+
+static void poll_swap_button(void)
+{
+    int down = !strcmp(opt_value("seedlessds_swap_button", "l3"), "l3") &&
+               input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3);
+
+    if (down && !g_swap_button_down) {
+        g_swap_pressed ^= 1;
+        apply_layout_options();
+    }
+    g_swap_button_down = down;
+}
+
+/* Sends a stacked frame to the frontend using the selected layout. */
+static void output_frame(const uint32_t *stacked, unsigned scale)
+{
+    int w = sl_out_w(&g_layout), h = sl_out_h(&g_layout);
+    const uint32_t *picture = stacked;
+
+    if (!sl_is_native(&g_layout)) {
+        size_t pixels = (size_t)w * scale * h * scale;
+        if (pixels > g_out_pixels) {
+            uint32_t *buf = realloc(g_out, pixels * sizeof *buf);
+            if (!buf)
+                return;
+            g_out = buf;
+            g_out_pixels = pixels;
+        }
+        sl_compose(&g_layout, g_out, stacked, scale);
+        picture = g_out;
+    }
+    if (w != g_geom_w || h != g_geom_h) {
+        struct retro_game_geometry geom = {0};
+        geom.base_width = w * scale;
+        geom.base_height = h * scale;
+        geom.max_width = geom.max_height = SL_MAX_SIDE * scale;
+        geom.aspect_ratio = (float)w / (float)h;
+        environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geom);
+        g_geom_w = w;
+        g_geom_h = h;
+    }
+    video_cb(picture, w * scale, h * scale, w * scale * sizeof *picture);
+}
+
 static void apply_core_options(int runtime)
 {
+    apply_layout_options();
     g_config_bits = build_config_bits();
     if (runtime && g_nds)
         nds_apply_config(g_nds, g_config_bits);
@@ -851,8 +917,15 @@ static void move_stylus_from_stick(unsigned index)
         fx /= mag;
         fy /= mag;
     }
-    g_stylus_x += fx * STYLUS_SPEED_PX;
-    g_stylus_y += fy * STYLUS_SPEED_PX;
+    if (g_layout.rotation == 90) {
+        float t = fx; fx = fy; fy = -t;
+    } else if (g_layout.rotation == 180) {
+        fx = -fx; fy = -fy;
+    } else if (g_layout.rotation == 270) {
+        float t = fx; fx = -fy; fy = t;
+    }
+    g_stylus_x += fx * STYLUS_SPEED_PX * g_stylus_speed;
+    g_stylus_y += fy * STYLUS_SPEED_PX * g_stylus_speed;
     clamp_stylus();
 }
 
@@ -912,38 +985,30 @@ static void poll_touch(nds_input_t *input)
     /* Only the right stick moves the virtual stylus. */
     move_stylus_from_stick(RETRO_DEVICE_INDEX_ANALOG_RIGHT);
 
-    if (pressed) {
-        /* Pointer is [-0x7fff, 0x7fff] over the full framebuffer. */
-        int x = (int)((px + 0x7fff) * SEEDLESS_SCREEN_W / 0xfffe);
-        int y = (int)((py + 0x7fff) * SEEDLESS_FB_H / 0xfffe);
-        if (y >= SEEDLESS_SCREEN_H) {
-            input->touch_down = 1;
-            input->touch_x = x;
-            input->touch_y = y - SEEDLESS_SCREEN_H;
-            g_cursor_from_stick = 0;
-            g_stylus_x = (float)input->touch_x;
-            g_stylus_y = (float)input->touch_y;
-            g_stylus_touching = 1;
-        }
-    } else if (mbtn) {
+    if (pressed || mbtn) {
         static int abs_x, abs_y;
-        abs_x += mx;
-        abs_y += my;
-        if (abs_x < 0)
-            abs_x = 0;
-        if (abs_y < 0)
-            abs_y = 0;
-        if (abs_x >= SEEDLESS_SCREEN_W)
-            abs_x = SEEDLESS_SCREEN_W - 1;
-        if (abs_y >= SEEDLESS_FB_H)
-            abs_y = SEEDLESS_FB_H - 1;
-        if (abs_y >= SEEDLESS_SCREEN_H) {
+        int w = sl_out_w(&g_layout), h = sl_out_h(&g_layout);
+        int x, y, tx, ty;
+
+        if (pressed) {
+            /* Pointer is [-0x7fff, 0x7fff] over the full output picture. */
+            x = (int)((px + 0x7fff) * w / 0xfffe);
+            y = (int)((py + 0x7fff) * h / 0xfffe);
+        } else {
+            abs_x += mx;
+            abs_y += my;
+            abs_x = abs_x < 0 ? 0 : abs_x >= w ? w - 1 : abs_x;
+            abs_y = abs_y < 0 ? 0 : abs_y >= h ? h - 1 : abs_y;
+            x = abs_x;
+            y = abs_y;
+        }
+        if (sl_touch(&g_layout, x, y, &tx, &ty)) {
             input->touch_down = 1;
-            input->touch_x = abs_x;
-            input->touch_y = abs_y - SEEDLESS_SCREEN_H;
+            input->touch_x = tx;
+            input->touch_y = ty;
             g_cursor_from_stick = 0;
-            g_stylus_x = (float)input->touch_x;
-            g_stylus_y = (float)input->touch_y;
+            g_stylus_x = (float)tx;
+            g_stylus_y = (float)ty;
             g_stylus_touching = 1;
         }
     } else if (r3) {
@@ -992,9 +1057,9 @@ static void present_video(void)
         nds_screens_rgba_scale(g_nds, frame,
                                frame + (size_t)width * SEEDLESS_SCREEN_H * scale,
                                scale)) {
-        if (g_cursor_from_stick)
+        if (g_cursor_from_stick && g_show_cursor)
             draw_stylus_cursor(frame, g_stylus_touching, scale);
-        video_cb(frame, width, height, width * sizeof(uint32_t));
+        output_frame(frame, scale);
         return;
     }
 
@@ -1009,11 +1074,10 @@ static void present_video(void)
         memcpy(frame + screen_pixels, bottom, screen_pixels * sizeof *frame);
     }
 
-    if (g_cursor_from_stick)
+    if (g_cursor_from_stick && g_show_cursor)
         draw_stylus_cursor(frame, g_stylus_touching, 1u);
 
-    video_cb(frame, SEEDLESS_SCREEN_W, SEEDLESS_FB_H,
-             SEEDLESS_SCREEN_W * sizeof(uint32_t));
+    output_frame(frame, 1u);
 }
 
 static void present_audio(void)
@@ -1145,16 +1209,21 @@ void retro_get_system_info(struct retro_system_info *info)
 void retro_get_system_av_info(struct retro_system_av_info *info)
 {
     unsigned scale = g_scale ? g_scale : 1u;
-    unsigned width = SEEDLESS_SCREEN_W * scale;
-    unsigned height = SEEDLESS_FB_H * scale;
+    unsigned width, height;
+
+    apply_layout_options();
+    g_geom_w = sl_out_w(&g_layout);
+    g_geom_h = sl_out_h(&g_layout);
+    width = g_geom_w * scale;
+    height = g_geom_h * scale;
 
     memset(info, 0, sizeof(*info));
     info->geometry.base_width = width;
     info->geometry.base_height = height;
-    info->geometry.max_width = width;
-    info->geometry.max_height = height;
+    info->geometry.max_width = SL_MAX_SIDE * scale;
+    info->geometry.max_height = SL_MAX_SIDE * scale;
     info->geometry.aspect_ratio =
-        (float)SEEDLESS_SCREEN_W / (float)SEEDLESS_FB_H;
+        (float)g_geom_w / (float)g_geom_h;
     info->timing.fps = 59.8261;
     /* Report the rate the pacer will actually run at, so a frontend that
      * paces its presentation loop to our timing.fps matches the host panel
@@ -1405,10 +1474,9 @@ void retro_run(void)
             ui_in.quit = dlp_ui_quit;
             dlp_fill_power(&ui_in);
             dlp_ui_update_and_render(&ui_in, g_frame, g_frame + screen_pixels);
-            if (g_cursor_from_stick)
+            if (g_cursor_from_stick && g_show_cursor)
                 draw_stylus_cursor(g_frame, g_stylus_touching, 1u);
-            video_cb(g_frame, SEEDLESS_SCREEN_W, SEEDLESS_FB_H,
-                     SEEDLESS_SCREEN_W * sizeof(uint32_t));
+            output_frame(g_frame, 1u);
         }
         if (audio_batch_cb) {
             memset(g_audio_tmp, 0, 546 * 2 * sizeof(int16_t));
@@ -1444,6 +1512,7 @@ void retro_run(void)
 
     input_poll_cb();
     service_fast_forward();
+    poll_swap_button();
     memset(&input, 0, sizeof input);
     input.keys = poll_keys();
     input.keys_mask = 0;
