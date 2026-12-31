@@ -207,6 +207,20 @@ jobs:
           cp dualseedds_libretro.info output/
           cp FreeBIOS-LICENSE.txt output/
 
+      - name: Collect licenses
+        run: |
+          out=output/LICENSES.txt
+          add() { printf '\n===== %s =====\n\n' "$1" >> "$out"; cat >> "$out"; }
+          : > "$out"
+          add "DualSeedDS Android fork (original work only)" < LICENSE
+          add "Core dependencies" < core/third_party/LICENSES.md
+          [ -f FreeBIOS-LICENSE.txt ] && add "FreeBIOS" < FreeBIOS-LICENSE.txt
+          sed -n '/^\* Copyright (C) 1994/,$p' core/third_party/lua/lua.h | add "Lua"
+          sed -n '1,/\*\//p' "$(find . -name libretro.h | head -1)" | add "libretro API header"
+          rar="$(find . -path '*unrar*' -name license.txt | head -1)"
+          test -n "$rar"
+          add "UnRAR" < "$rar"
+
       - uses: actions/upload-artifact@v4
         with:
           name: dualseedds-android
