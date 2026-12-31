@@ -65,3 +65,11 @@ There is no single open license for this project.
 - **Everything else** belongs to its respective authors and is **not** relicensed. SeedlessDS-Core states that no project-wide license has been selected, and the upstream core is labeled non-commercial. Dependencies keep their own licenses (`core/third_party/LICENSES.md`).
 
 No game ROMs, original BIOS / firmware or DraStic binaries are included.
+
+## Screen options
+
+Under **Quick Menu → Core Options → Video**: Screen Layout (top / bottom, side by side, single, hybrid), Screen Order, Screen Gap, Screen Rotation, Stylus Speed and Stylus Cursor. **L3** swaps the screens during play (can be disabled).
+
+## Licenses
+
+The build artifact includes `LICENSES.txt` with the license notices. Ship it with the compiled core.
