@@ -1,7 +1,13 @@
-name: Compilar Android arm64
+name: Build Android arm64
 
 on:
   workflow_dispatch:
+    inputs:
+      flush_mode:
+        description: "JIT cache invalidation"
+        type: choice
+        options: [full, partial-experimental]
+        default: full
 
 jobs:
   build:
@@ -11,38 +17,138 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Arreglar guardado de New Super Mario Bros
+      - name: Fix New Super Mario Bros save
         run: |
           sed -i '/if (code == 0x45334241u || code == 0x45443241u) {/i if ((code \& 0x00FFFFFFu) == 0x00443241u) { void *b = ((fn_malloc)sym_libc_malloc)(0x2000); ctx->backup_data = (uint8_t *)b; spi_memory_mount(stream, 2, (unsigned char *)b, 0x2000, path, 0, dsv); goto follows; }' core/src/cart/cart.c
           grep -n "0x00443241u" core/src/cart/cart.c
 
-      - name: Prueba - vaciar toda la cache JIT
+      - name: Fix freeze - flush the whole JIT cache
+        if: inputs.flush_mode == 'full'
         run: |
           sed -i '/^void jit_cache_flush_arm9_store(/,/^{/ s/^{/{ (void)jit_cache_flush(ctx, address); return;/' core/src/cpu/jit-arm64/cache.c
           grep -n "address); return;" core/src/cpu/jit-arm64/cache.c
 
-      - name: Instalar Rust para Android
+      - name: Experimental - stricter partial JIT invalidation
+        if: inputs.flush_mode == 'partial-experimental'
+        run: |
+          python3 - <<'EOF'
+          p = "core/src/cpu/jit-arm64/cache.c"
+          s = open(p, newline="").read().replace("\r\n", "\n")
+          def swap(old, new):
+              global s
+              assert s.count(old) == 1, old
+              s = s.replace(old, new)
+          # Retire every block that starts in the previous page, not only its last 8 KiB
+          swap("return code_page == previous_page && (offset & 0xffffu) >= 0xe000u;",
+               "return code_page == previous_page;")
+          # Restart the other CPU if its current block starts in a modified page
+          swap("""    if (other->jit_block &&
+                  jit_main_ram_pc_affected(other->pc, page, previous_page)) {
+                  uint32_t header = rd32(other->jit_block - 12);
+                  uint32_t start = rd32((uint8_t *)arena + header + 4);
+          """, """    uint32_t header = other->jit_block ? rd32(other->jit_block - 12) : 0;
+              uint32_t start = other->jit_block ? rd32((uint8_t *)arena + header + 4) : 0;
+              if (other->jit_block &&
+                  (jit_main_ram_pc_affected(other->pc, page, previous_page) ||
+                   jit_main_ram_pc_affected(start, page, previous_page))) {
+          """)
+          open(p, "w", newline="").write(s)
+          EOF
+
+      - name: Enable GPU 3D renderer on Android
+        run: |
+          cat > libretro/compute/context_linux.c <<'EOF'
+          #include "context.h"
+          #include <EGL/egl.h>
+          #include <EGL/eglext.h>
+          #include <android/log.h>
+          #include <stddef.h>
+
+          /* Android: private surfaceless context on the default display.
+           * Never call eglTerminate: RetroArch shares this display. */
+          static EGLDisplay display = EGL_NO_DISPLAY;
+          static EGLContext context = EGL_NO_CONTEXT;
+          static __thread EGLDisplay old_display;
+          static __thread EGLSurface old_draw, old_read;
+          static __thread EGLContext old_context;
+
+          bool compute_context_bind(void)
+          {
+              EGLContext current = eglGetCurrentContext();
+              if (current != context) {
+                  old_context = current;
+                  old_display = eglGetCurrentDisplay();
+                  old_draw = eglGetCurrentSurface(EGL_DRAW);
+                  old_read = eglGetCurrentSurface(EGL_READ);
+              }
+              return eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
+          }
+
+          void compute_context_release(void)
+          {
+              if (old_context != EGL_NO_CONTEXT && old_context != context)
+                  eglMakeCurrent(old_display, old_draw, old_read, old_context);
+              else
+                  eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+          }
+
+          void compute_context_close(void)
+          {
+              if (context != EGL_NO_CONTEXT)
+                  eglDestroyContext(display, context);
+              context = EGL_NO_CONTEXT;
+              display = EGL_NO_DISPLAY;
+          }
+
+          bool compute_context_open(void)
+          {
+              const EGLint config_attrs[] = { EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+                                              EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE };
+              const EGLint context_attrs[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+              EGLConfig config;
+              EGLint count = 0;
+              display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+              if (display != EGL_NO_DISPLAY && eglInitialize(display, NULL, NULL) &&
+                  eglBindAPI(EGL_OPENGL_ES_API) &&
+                  eglChooseConfig(display, config_attrs, &config, 1, &count) && count) {
+                  context = eglCreateContext(display, config, EGL_NO_CONTEXT, context_attrs);
+                  if (context != EGL_NO_CONTEXT && compute_context_bind()) {
+                      __android_log_print(ANDROID_LOG_INFO, "DualSeedDS", "GPU context ready");
+                      return true;
+                  }
+              }
+              __android_log_print(ANDROID_LOG_ERROR, "DualSeedDS", "GPU context failed: 0x%x", eglGetError());
+              compute_context_close();
+              return false;
+          }
+          EOF
+          sed -i 's/if(CMAKE_SYSTEM_NAME STREQUAL "Linux")/if(CMAKE_SYSTEM_NAME MATCHES "Linux|Android")/' CMakeLists.txt
+          grep -n 'MATCHES "Linux|Android"' CMakeLists.txt
+          echo 'target_link_libraries(dualseedds_libretro PRIVATE log)' >> libretro/compute/CMakeLists.txt
+
+      - name: Install Rust for Android
         run: rustup target add aarch64-linux-android
 
-      - name: Descargar dependencias de Rust
+      - name: Fetch Rust dependencies
         run: cargo fetch --manifest-path libretro/nat-rs/Cargo.toml
 
-      - name: Compilar
+      - name: Build
         run: |
           cmake -S . -B build-android \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-30 \
-            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSEEDLESS_GLES_COMPUTE=ON
           cmake --build build-android -j"$(nproc)" --target dualseedds_libretro
 
-      - name: Preparar archivos
+      - name: Prepare files
         run: |
-          mkdir salida
-          cp build-android/dualseedds_libretro.so salida/dualseedds_libretro_android.so
-          cp dualseedds_libretro.info salida/
+          mkdir output
+          cp build-android/dualseedds_libretro.so output/dualseedds_libretro_android.so
+          cp dualseedds_libretro.info output/
 
       - uses: actions/upload-artifact@v4
         with:
           name: dualseedds-android
-          path: salida/
+          path: output/
