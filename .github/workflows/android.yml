@@ -126,6 +126,11 @@ jobs:
           grep -n 'MATCHES "Linux|Android"' CMakeLists.txt
           echo 'target_link_libraries(dualseedds_libretro PRIVATE log)' >> libretro/compute/CMakeLists.txt
 
+      - name: Fix out-of-bounds write in rotated 2D backgrounds
+        run: |
+          sed -i 's/first &= ~(first >> 31);/first = (int32_t)first < 0 ? 0 : first;/' core/src/gpu/gpu2d/bg_text.c
+          grep -n 'first = (int32_t)first < 0' core/src/gpu/gpu2d/bg_text.c
+
       - name: Install Rust for Android
         run: rustup target add aarch64-linux-android
 
