@@ -131,6 +131,59 @@ jobs:
           sed -i 's/first &= ~(first >> 31);/first = (int32_t)first < 0 ? 0 : first;/' core/src/gpu/gpu2d/bg_text.c
           grep -n 'first = (int32_t)first < 0' core/src/gpu/gpu2d/bg_text.c
 
+      - name: Bundle FreeBIOS
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-arm-none-eabi
+          git init -q freebios-src
+          git -C freebios-src fetch -q --depth 1 https://github.com/melonDS-emu/melonDS 068ef39083b4983819ee4ee25c748ff4be59f049
+          git -C freebios-src checkout -q FETCH_HEAD
+          make -C freebios-src/freebios bios_ntr_arm9.bin bios_ntr_arm7.bin
+          python3 - <<'PY'
+          d = "freebios-src/freebios/"
+          out = ""
+          for cpu, size in (("arm9", 0x1000), ("arm7", 0x4000)):
+              data = open(d + f"bios_ntr_{cpu}.bin", "rb").read()
+              assert 0 < len(data) <= size, (cpu, len(data))
+              data = data.ljust(size, b"\0")
+              out += f"static const unsigned char freebios_{cpu}[] = {{{','.join(map(str, data))}}};\n"
+          open("libretro/freebios_data.h", "w").write(out)
+
+          p = "libretro/libretro.c"
+          s = open(p, newline="").read().replace("\r\n", "\n")
+          def swap(old, new):
+              global s
+              assert s.count(old) == 1, old
+              s = s.replace(old, new)
+          swap("static void set_seedless_root(void)\n{", """#include "freebios_data.h"
+
+          static void install_freebios(const char *name, const unsigned char *data, size_t size)
+          {
+              char dst[4200];
+              FILE *f;
+
+              snprintf(dst, sizeof dst, "%s/User/system/%s", g_system_dir, name);
+              if ((f = fopen(dst, "rb"))) {
+                  fclose(f);
+                  return;
+              }
+              if (!(f = fopen(dst, "wb")))
+                  return;
+              size_t written = fwrite(data, 1, size, f);
+              if (fclose(f) != 0 || written != size)
+                  remove(dst);
+          }
+
+          static void set_seedless_root(void)
+          {""")
+          last = '    install_system_file("nds_firmware_modified.bin");\n'
+          swap(last, last +
+               '    install_freebios("nds_bios_arm9_replacement.bin", freebios_arm9, sizeof freebios_arm9);\n'
+               '    install_freebios("nds_bios_arm7_replacement.bin", freebios_arm7, sizeof freebios_arm7);\n')
+          open(p, "w", newline="").write(s)
+          PY
+          cp freebios-src/freebios/drastic_bios_readme.txt FreeBIOS-LICENSE.txt
+
       - name: Install Rust for Android
         run: rustup target add aarch64-linux-android
 
@@ -152,6 +205,7 @@ jobs:
           mkdir output
           cp build-android/dualseedds_libretro.so output/dualseedds_libretro_android.so
           cp dualseedds_libretro.info output/
+          cp FreeBIOS-LICENSE.txt output/
 
       - uses: actions/upload-artifact@v4
         with:
