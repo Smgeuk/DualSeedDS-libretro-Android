@@ -51,10 +51,17 @@ Run **Actions → Build Android arm64 → Run workflow**. `flush_mode`:
 
 The output is the `dualseedds-android` artifact.
 
-## Credits and license
+## Credits
 
 - [Iris Hormoviti](https://github.com/IrisHormoviti): upstream DualSeedDS-libretro
 - [lualiliu](https://github.com/lualiliu): libretro adaptation of SeedlessDS-Core
 - DraStic belongs to its original authors, including Exophase. This is not official DraStic.
 
-Non-commercial license. No game ROMs, original BIOS / firmware or DraStic binaries are included. See `core/third_party/LICENSES.md` for dependency licenses.
+## License
+
+There is no single open license for this project.
+
+- **Original work added by this fork** (the Android build workflow, including its patch code, and this fork's documentation) is MIT licensed: anyone may use, edit and republish it. See [LICENSE](LICENSE).
+- **Everything else** belongs to its respective authors and is **not** relicensed. SeedlessDS-Core states that no project-wide license has been selected, and the upstream core is labeled non-commercial. Dependencies keep their own licenses (`core/third_party/LICENSES.md`).
+
+No game ROMs, original BIOS / firmware or DraStic binaries are included.
