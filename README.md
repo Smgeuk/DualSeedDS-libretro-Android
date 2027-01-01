@@ -42,6 +42,23 @@ The default is software. To switch: **Quick Menu → Core Options → Video → 
 - Local wireless multiplayer and Download Play (**Local Wireless Multiplayer** option)
 - Internet access point for WFC games (**Internet Access Point** option)
 
+## Benchmarks
+
+Measured with DS Bench, a minimal libretro harness, on an Android device with model code `2606FRN72L` (1 January 2027). Each cell is **average FPS / 1% low FPS**.
+
+| Game | Runs | Default | Multi-threaded 3D | Auto frameskip (1) | GLES compute |
+|---|---|---|---|---|---|
+| New Super Mario Bros. (Europe) | 3 | 60.0 / 52.1 | 60.0 / 48.7 | 60.0 / 52.1 | 60.0 / 52.2 |
+| C.O.P.: The Recruit (Europe) | 3 | 60.0 / 47.2 | 60.0 / 46.7 | 60.0 / 47.1 | 57.7 / 37.1 |
+| Metroid Prime Hunters (Europe, Rev 1) | 3 | 60.0 / 48.9 | 60.0 / 46.0 | 60.0 / 49.6 | 60.0 / 48.8 |
+| EaglercraftDS 1.7.3 1.0 (JohanGCX) | 1 | 60.0 / 55.2 | 60.0 / 57.3 | 60.0 / 57.2 | 60.0 / 47.8 |
+
+- No option gave a consistent gain over the defaults across these games.
+- GLES compute was clearly slower in C.O.P.: The Recruit.
+- Android reported no thermal throttling in any run.
+
+**Limitations:** each run warms up for 300 frames and then times 3000. Input is a fixed A / Start pattern, so results mostly reflect intros and menus rather than gameplay. There is no real video or audio output, and average FPS appears to be capped at 60.
+
 ## Building
 
 Run **Actions → Build Android arm64 → Run workflow**. `flush_mode`:
